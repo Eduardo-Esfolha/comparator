@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+{% block title %}{{ product.display_name }}{% endblock %}
+{% block content %}
+<nav class="breadcrumb"><a href="/public/">← produtos</a></nav>
+<h1>{{ product.display_name }}</h1>
+<h2>Lojas que vendem — menor preço primeiro</h2>
+
+{% if not listings %}
+<p class="empty">Nenhuma oferta disponível no momento.</p>
+{% else %}
+<div class="comparison-list">
+  {% for l in listings %}
+  <a class="comparison-row" href="{{ l.url }}" target="_blank" rel="noopener">
+    <div class="thumb-wrap">
+      {% if l.image_url %}
+        <img src="{{ l.image_url }}" alt="" loading="lazy">
+      {% else %}
+        <div class="no-photo">📦</div>
+      {% endif %}
+    </div>
+    <div class="info">
+      <span class="site-badge site-{{ l.site }}">{{ l.site }}</span>
+      <p class="title">{{ l.title }}</p>
+      {% if l.seller %}<p class="seller">vendedor: {{ l.seller }}</p>{% endif %}
+    </div>
+    <div class="price-col">
+      <span class="price">R$ {{ "%.2f"|format(l.current_price) }}</span>
+      {% if l.original_price and l.original_price > l.current_price %}
+        <s class="original">R$ {{ "%.2f"|format(l.original_price) }}</s>
+      {% endif %}
+      <span class="go">Ir à loja →</span>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+
+<br>
+<h2>Histórico de preços</h2>
+
+<div class="filter-controls" style="margin-bottom: 1rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
+  <button onclick="filterChart(40, this)" style="padding: 0.4rem 1rem; border: 1px solid #ccc; background: #fff; border-radius: 20px; cursor: pointer; font-size: 0.85rem; font-weight: 500; color: #333; transition: all 0.2s;">40 dias</button>
+  <button onclick="filterChart(90, this)" style="padding: 0.4rem 1rem; border: 1px solid #ccc; background: #fff; border-radius: 20px; cursor: pointer; font-size: 0.85rem; font-weight: 500; color: #333; transition: all 0.2s;">3 meses</button>
+  <button onclick="filterChart(180, this)" style="padding: 0.4rem 1rem; border: 1px solid #ccc; background: #fff; border-radius: 20px; cursor: pointer; font-size: 0.85rem; font-weight: 500; color: #333; transition: all 0.2s;">6 meses</button>
+  <button onclick="filterChart(365, this)" style="padding: 0.4rem 1rem; border: 1px solid #ccc; background: #fff; border-radius: 20px; cursor: pointer; font-size: 0.85rem; font-weight: 500; color: #333; transition: all 0.2s;">1 ano</button>
+  <button onclick="filterChart('all', this)" style="padding: 0.4rem 1rem; border: 1px solid #F52B55; background: #F52B55; color: white; border-radius: 20px; cursor: pointer; font-size: 0.85rem; font-weight: 500; transition: all 0.2s;" id="btn-all">Tudo</button>
+</div>
+
+<div class="chart-wrap" style="background: #fff; padding: 1rem; border-radius: 8px; border: 1px solid #e5e5e5; height: 400px; position: relative; box-shadow: 0 2px 8px rgba(0,0,0,0.04);">
+  <canvas id="priceChart"></canvas>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<script src="https://cdn.jsdelivr.net/npm/luxon@3"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-luxon@1"></script>
+<script>
+const series = {{ history_json | safe }};
+let myChart = null;
+
+function renderChart() {
+  const chartWrap = document.querySelector('.chart-wrap');
+  if (!series || !series.length) {
+    chartWrap.innerHTML = '<p class="empty" style="color: #888; font-style: italic; margin: 0; text-align: center; margin-top: 150px;">Sem histórico de preços ainda.</p>';
+    return;
+  }
+  
+  // 1. Calculate lowest price line over time
+  const allPoints = [];
+  series.forEach(s => {
+    s.data.forEach(pt => {
+      allPoints.push({ x: luxon.DateTime.fromISO(pt.x), y: pt.y, store: s.label });
+    });
+  });
+  allPoints.sort((a, b) => a.x.toMillis() - b.x.toMillis());
+
+  const currentPrices = {};
+  const minPriceData = [];
+
+  allPoints.forEach(pt => {
+    currentPrices[pt.store] = pt.y;
+    let minPrice = Infinity;
+    for (const store in currentPrices) {
+      if (currentPrices[store] < minPrice) {
+        minPrice = currentPrices[store];
+      }
+    }
+    minPriceData.push({ x: pt.x.toISO(), y: minPrice });
+  });
+
+  if (minPriceData.length > 0) {
+    minPriceData.push({ x: luxon.DateTime.now().toISO(), y: minPriceData[minPriceData.length - 1].y });
+  }
+  
+  const ctx = document.getElementById('priceChart').getContext('2d');
+  
+  // Zoom styling: vibrant pinkish red with gradient fill
+  const mainColor = '#F52B55'; 
+  const gradient = ctx.createLinearGradient(0, 0, 0, 400);
+  gradient.addColorStop(0, 'rgba(245, 43, 85, 0.3)');
+  gradient.addColorStop(1, 'rgba(245, 43, 85, 0.0)');
+
+  myChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      datasets: [{
+        label: 'Menor Preço',
+        data: minPriceData,
+        borderColor: mainColor,
+        backgroundColor: gradient,
+        borderWidth: 3,
+        fill: true,
+        tension: 0.3, // smooth curves
+        pointRadius: 0,
+        pointHoverRadius: 6,
+        pointHoverBackgroundColor: mainColor,
+        pointHoverBorderColor: '#fff',
+        pointHoverBorderWidth: 2,
+        stepped: false,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: {
+        mode: 'index',
+        intersect: false,
+      },
+      scales: {
+        x: { 
+          type: 'time', 
+          time: { 
+            unit: 'day', 
+            tooltipFormat: 'dd/MM/yyyy',
+            displayFormats: { day: 'dd/MM', week: 'dd/MM', month: 'MMM/yy' }
+          },
+          grid: { display: false }
+        },
+        y: {
+          beginAtZero: false,
+          ticks: { callback: v => 'R$ ' + Number(v).toFixed(0) },
+          grid: { borderDash: [5, 5], color: '#f0f0f0' }
+        },
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: '#fff',
+          titleColor: '#888',
+          bodyColor: '#333',
+          bodyFont: { size: 16, weight: 'bold' },
+          borderColor: '#e0e0e0',
+          borderWidth: 1,
+          padding: 12,
+          displayColors: false,
+          callbacks: {
+            title: ctx => {
+              const date = new Date(ctx[0].parsed.x);
+              return date.toLocaleDateString('pt-BR');
+            },
+            label: ctx => 'R$ ' + ctx.parsed.y.toFixed(2).replace('.', ',')
+          }
+        }
+      },
+    }
+  });
+}
+
+function filterChart(days, btn) {
+  if (!myChart) return;
+  const now = luxon.DateTime.now();
+  let minDate = null;
+  
+  document.querySelectorAll('.filter-controls button').forEach(b => {
+    b.style.background = '#fff';
+    b.style.color = '#333';
+    b.style.borderColor = '#ccc';
+  });
+  if (btn) {
+    btn.style.background = '#F52B55';
+    btn.style.color = 'white';
+    btn.style.borderColor = '#F52B55';
+  } else {
+    const btnAll = document.getElementById('btn-all');
+    btnAll.style.background = '#F52B55';
+    btnAll.style.color = 'white';
+    btnAll.style.borderColor = '#F52B55';
+  }
+  
+  if (days !== 'all') {
+    minDate = now.minus({days: days});
+    if (days <= 40) {
+      myChart.options.scales.x.time.unit = 'day';
+    } else if (days <= 180) {
+      myChart.options.scales.x.time.unit = 'week';
+    } else {
+      myChart.options.scales.x.time.unit = 'month';
+    }
+  } else {
+    myChart.options.scales.x.time.unit = 'month';
+  }
+  
+  if (minDate) {
+    myChart.options.scales.x.min = minDate.toMillis();
+  } else {
+    delete myChart.options.scales.x.min;
+  }
+  myChart.update();
+}
+
+document.addEventListener('DOMContentLoaded', renderChart);
+</script>
+{% endblock %}
